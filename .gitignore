@@ -1,0 +1,29 @@
+
+# Ambiente virtual
+.venv/
+venv/
+
+# Credenciais e informações sensíveis
+.env
+.env.*
+!.env.example
+kaggle.json
+.access_token
+
+# Dados baixados do Kaggle
+data/
+*.csv
+*.zip
+
+# Cache do Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Jupyter Notebook
+.ipynb_checkpoints/
+
+# Configurações locais
+.vscode/
+.DS_Store
+Thumbs.db
