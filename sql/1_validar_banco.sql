@@ -241,3 +241,169 @@ WHERE NOT EXISTS (
     FROM raw_categories AS c
     WHERE c.item_category_id = p.item_category_id
 );
+
+-- 13. INVESTIGACAO DAS DUPLICIDADES EXATAS - RAW
+-- Objetivo: visualizar os registros que possuem
+-- todos os campos identicos, auxiliando na
+-- definicao da regra de remocao de duplicidades.
+
+SELECT
+    date,
+    date_block_num,
+    shop_id,
+    item_id,
+    item_price,
+    item_cnt_day,
+    COUNT(*) AS total_ocorrencias
+FROM raw_sales
+GROUP BY
+    date,
+    date_block_num,
+    shop_id,
+    item_id,
+    item_price,
+    item_cnt_day
+HAVING COUNT(*) > 1;
+
+-- 14. INVESTIGACAO DOS CONFLITOS DE CHAVE COMPOSTA
+-- Objetivo: visualizar os registros que possuem
+-- a mesma data, loja e produto, verificando
+-- possiveis diferencas de precos e quantidades.
+
+WITH chaves_repetidas AS (
+    SELECT
+        date,
+        shop_id,
+        item_id
+    FROM raw_sales
+    GROUP BY
+        date,
+        shop_id,
+        item_id
+    HAVING COUNT(*) > 1
+)
+
+SELECT
+    v.date,
+    v.date_block_num,
+    v.shop_id,
+    v.item_id,
+    v.item_price,
+    v.item_cnt_day
+FROM raw_sales AS v
+INNER JOIN chaves_repetidas AS c
+    ON v.date = c.date
+    AND v.shop_id = c.shop_id
+    AND v.item_id = c.item_id
+ORDER BY
+    TO_DATE(v.date, 'DD.MM.YYYY'),
+    v.shop_id::INTEGER,
+    v.item_id::INTEGER;
+
+-- 15. INVESTIGACAO DE PRECOS NEGATIVOS - RAW
+-- Objetivo: identificar o produto, a loja e
+-- a quantidade associada ao preco invalido.
+
+SELECT
+    v.date,
+    v.date_block_num,
+    v.shop_id,
+    l.shop_name,
+    v.item_id,
+    p.item_name,
+    v.item_price::NUMERIC AS preco,
+    v.item_cnt_day::NUMERIC AS quantidade
+FROM raw_sales AS v
+INNER JOIN raw_items AS p
+    ON v.item_id = p.item_id
+INNER JOIN raw_shops AS l
+    ON v.shop_id = l.shop_id
+WHERE v.item_price::NUMERIC < 0;
+
+-- 16. INVESTIGACAO DOS MAIORES PRECOS - RAW
+-- Objetivo: identificar valores extremos
+-- e verificar se os precos sao coerentes
+-- com os produtos comercializados.
+
+SELECT
+    v.date,
+    v.shop_id,
+    v.item_id,
+    p.item_name,
+    v.item_price::NUMERIC AS preco,
+    v.item_cnt_day::NUMERIC AS quantidade
+FROM raw_sales AS v
+INNER JOIN raw_items AS p
+    ON v.item_id = p.item_id
+ORDER BY v.item_price::NUMERIC DESC
+LIMIT 10;
+
+-- 17. INVESTIGACAO DAS QUANTIDADES NEGATIVAS
+-- Objetivo: analisar registros que podem
+-- representar devolucoes ou estornos.
+
+SELECT
+    v.date,
+    v.shop_id,
+    v.item_id,
+    p.item_name,
+    v.item_price::NUMERIC AS preco,
+    v.item_cnt_day::NUMERIC AS quantidade,
+    ROUND(
+        v.item_price::NUMERIC *
+        v.item_cnt_day::NUMERIC, 2
+    ) AS receita_linha
+FROM raw_sales AS v
+INNER JOIN raw_items AS p
+    ON v.item_id = p.item_id
+WHERE v.item_cnt_day::NUMERIC < 0
+ORDER BY v.item_cnt_day::NUMERIC
+LIMIT 20;
+
+-- 18. HISTORICO DE PRECOS DO PRODUTO COM VALOR INVALIDO
+-- Objetivo: identificar os precos praticados para
+-- o produto 2973 na loja 32, auxiliando na
+-- definicao de uma possivel correcao.
+
+SELECT
+    date,
+    date_block_num,
+    shop_id,
+    item_id,
+    item_price::NUMERIC AS preco,
+    item_cnt_day::NUMERIC AS quantidade
+FROM raw_sales
+WHERE item_id = '2973'
+    AND shop_id = '32'
+ORDER BY TO_DATE(date, 'DD.MM.YYYY');
+
+-- 19. ESTATISTICAS DE PRECOS PARA CORRECAO
+-- Objetivo: calcular medidas estatisticas dos
+-- precos validos do produto 2973 na loja 32
+-- durante o mes de maio de 2013.
+
+SELECT
+    COUNT(*) AS total_registros_validos,
+    MIN(item_price::NUMERIC) AS menor_preco,
+    MAX(item_price::NUMERIC) AS maior_preco,
+    ROUND(AVG(item_price::NUMERIC), 2) AS preco_medio,
+    PERCENTILE_CONT(0.5) WITHIN GROUP (
+        ORDER BY item_price::NUMERIC
+    ) AS preco_mediano
+FROM raw_sales
+WHERE item_id = '2973'
+    AND shop_id = '32'
+    AND date_block_num = '4'
+    AND item_price::NUMERIC > 0;
+
+-- 20. IDENTIFICACAO DA RESTRICAO UNIQUE - SILVER
+-- Objetivo: identificar a restricao de unicidade
+-- da tabela silver_sales antes da adequacao
+-- da estrutura para preservar movimentacoes distintas.
+
+SELECT
+    conname AS nome_restricao,
+    pg_get_constraintdef(oid) AS definicao
+FROM pg_constraint
+WHERE conrelid = 'public.silver_sales'::regclass
+    AND contype = 'u';
