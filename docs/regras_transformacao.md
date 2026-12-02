@@ -120,13 +120,44 @@ Não foram encontradas inconsistências nessas verificações.
 
 Na camada Silver, serão mantidas as chaves primárias e estrangeiras para garantir que esses relacionamentos continuem sendo respeitados.
 
-### 4.8. Cálculo da receita
+### 4.8. Cálculo da receita e precisão dos valores
 
-Para facilitar as análises financeiras, será utilizada a coluna `receita_linha`, que será calculada a partir da multiplicação do preço do produto pela quantidade registrada.
+Para facilitar as análises financeiras, foi utilizada a coluna `receita_linha`, calculada a partir da multiplicação do preço do produto pela quantidade registrada.
 
 `receita_linha = item_price * item_cnt_day`
 
-Nos casos em que a quantidade for negativa, a receita também será negativa, permitindo que possíveis devoluções e estornos sejam considerados no cálculo da receita líquida.
+Após o primeiro carregamento da camada Silver, foram realizadas consultas para verificar se os valores armazenados nessa coluna correspondiam corretamente ao resultado da multiplicação.
+
+Durante essa validação, foram identificados 3.842 registros com divergências no cálculo da receita.
+
+A partir desse resultado, foram realizadas novas consultas para entender a origem dessas diferenças e avaliar o impacto financeiro.
+
+Foram obtidos os seguintes resultados:
+
+| Indicador | Resultado |
+|---|---:|
+| Total de registros com divergências | 3.842 |
+| Menor diferença absoluta | 0,01 |
+| Maior diferença absoluta | 1,21 |
+| Diferença média absoluta | 0,0244 |
+| Soma das diferenças absolutas | 93,56 |
+| Diferença líquida na receita | -11,72 |
+
+Durante a investigação, foi possível identificar que a base de origem possuía 3.842 registros com preços que apresentavam precisão superior a duas casas decimais.
+
+Inicialmente, o cálculo da receita era realizado antes da adequação dos preços à precisão definida na estrutura da tabela Silver. Dessa forma, o preço armazenado no PostgreSQL nem sempre correspondia exatamente ao preço utilizado no cálculo da receita.
+
+Também foi realizada uma consulta para verificar a precisão das quantidades, não sendo encontrados registros com precisão superior a três casas decimais.
+
+Como a estrutura estabelecida para a camada Silver utiliza duas casas decimais para os preços e três para as quantidades, optou-se por adequar o cálculo da receita a essa estrutura, utilizando os valores com a mesma precisão adotada no armazenamento.
+
+Após a alteração no script de transformação e a realização de uma nova carga, as consultas de validação foram executadas novamente.
+
+Não foram encontradas divergências no cálculo da receita após a correção.
+
+As 3.071 ocorrências com quantidades negativas também foram preservadas, apresentando receitas negativas e permitindo que possíveis devoluções e estornos continuem sendo considerados nas análises financeiras.
+
+Os valores com a precisão original permanecem disponíveis na camada Raw, possibilitando futuras consultas e comparações.
 
 ### 4.9. Preservação dos dados originais
 
@@ -154,3 +185,74 @@ A correção do preço negativo não resultará na exclusão do registro, uma ve
 Os resultados serão conferidos após o carregamento da camada Silver, por meio de novas consultas no PostgreSQL. Também será verificada a preservação das quantidades negativas e a ausência de conflitos com as restrições estabelecidas na estrutura das tabelas.
 
 Caso sejam identificadas outras inconsistências durante o processo, elas também serão analisadas e documentadas antes de qualquer alteração.
+
+## 6. Resultados obtidos após a transformação
+
+Após a aplicação das regras de transformação e o carregamento dos dados na camada Silver, foram realizadas novas consultas no PostgreSQL para verificar se os resultados correspondiam ao que havia sido definido anteriormente.
+
+### 6.1. Comparação entre as camadas Raw e Silver
+
+| Tabela | Raw | Silver | Diferença |
+|---|---:|---:|---:|
+| Categorias | 84 | 84 | 0 |
+| Lojas | 60 | 60 | 0 |
+| Produtos | 22.170 | 22.170 | 0 |
+| Vendas | 1.267.562 | 1.267.551 | 11 |
+
+A diferença de 11 registros na tabela de vendas corresponde à remoção de uma duplicidade exata e de dez registros que apresentavam conflitos de unicidade.
+
+Não houve redução na quantidade de registros das tabelas de categorias, lojas e produtos.
+
+### 6.2. Validação da qualidade dos dados
+
+Após o carregamento da camada Silver e a correção das divergências no cálculo da receita, foram obtidos os seguintes resultados:
+
+| Verificação | Resultado |
+|---|---:|
+| Valores nulos nos campos de vendas analisados | 0 |
+| Grupos com conflitos de unicidade | 0 |
+| Preços negativos | 0 |
+| Preços zerados | 0 |
+| Quantidades zeradas | 0 |
+| Quantidades negativas preservadas | 3.071 |
+| Divergências no cálculo da receita | 0 |
+| Quantidades negativas com receita não negativa | 0 |
+| Receitas negativas | 3.071 |
+| Vendas sem loja correspondente | 0 |
+| Vendas sem produto correspondente | 0 |
+| Produtos sem categoria correspondente | 0 |
+
+Também foi confirmada a correção do preço negativo do produto 2973, na loja 32, cujo valor passou de -1,00 para 1.874,00.
+
+O maior preço identificado na base, no valor de 307.980,00, foi mantido conforme a decisão estabelecida para o tratamento dos valores extremos.
+
+### 6.3. Validação dos critérios de deduplicação
+
+Para verificar se os critérios definidos para o tratamento dos conflitos de unicidade foram respeitados, foi realizada uma comparação entre os registros da camada Raw e os registros mantidos na camada Silver.
+
+Os 11 grupos analisados apresentaram resultados corretos, confirmando a aplicação dos critérios de prioridade estabelecidos nas regras de transformação.
+
+### 6.4. Validação do período analisado
+
+| Indicador | Resultado |
+|---|---|
+| Primeira data | 01/01/2013 |
+| Última data | 31/12/2013 |
+| Menor bloco mensal | 0 |
+| Maior bloco mensal | 11 |
+| Total de meses | 12 |
+| Registros fora do ano de 2013 | 0 |
+| Blocos mensais inválidos | 0 |
+| Blocos mensais inconsistentes | 0 |
+
+Foi possível confirmar que os registros de vendas armazenados na camada Silver pertencem ao período estabelecido para o projeto e que os blocos mensais correspondem corretamente às datas das vendas.
+
+### 6.5. Considerações finais
+
+Os resultados obtidos após a transformação corresponderam aos resultados esperados.
+
+Além das inconsistências identificadas inicialmente na camada Raw, o processo de validação permitiu identificar uma diferença relacionada à precisão dos preços e ao cálculo da receita, que foi investigada e corrigida antes da finalização desta etapa.
+
+As consultas utilizadas durante o diagnóstico, a investigação e a validação dos dados encontram-se no arquivo `sql/1_validar_banco.sql`.
+
+Com a conclusão das verificações previstas, a camada Silver encontra-se preparada para a próxima etapa do projeto, respeitando as regras de transformação definidas e os requisitos estabelecidos no enunciado.

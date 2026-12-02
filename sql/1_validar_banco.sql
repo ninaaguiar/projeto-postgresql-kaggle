@@ -407,3 +407,430 @@ SELECT
 FROM pg_constraint
 WHERE conrelid = 'public.silver_sales'::regclass
     AND contype = 'u';
+
+-- 21. COMPARACAO DA QUANTIDADE DE REGISTROS - RAW E SILVER
+-- Objetivo: comparar a quantidade de registros entre
+-- as duas camadas e verificar se as diferencas
+-- correspondem as regras de transformacao definidas.
+
+WITH contagem AS (
+    SELECT
+        'Categorias' AS tabela,
+        (SELECT COUNT(*) FROM raw_categories) AS total_raw,
+        (SELECT COUNT(*) FROM silver_categories) AS total_silver
+
+    UNION ALL
+
+    SELECT
+        'Lojas',
+        (SELECT COUNT(*) FROM raw_shops),
+        (SELECT COUNT(*) FROM silver_shops)
+
+    UNION ALL
+
+    SELECT
+        'Produtos',
+        (SELECT COUNT(*) FROM raw_items),
+        (SELECT COUNT(*) FROM silver_items)
+
+    UNION ALL
+
+    SELECT
+        'Vendas',
+        (SELECT COUNT(*) FROM raw_sales),
+        (SELECT COUNT(*) FROM silver_sales)
+)
+
+SELECT
+    tabela,
+    total_raw,
+    total_silver,
+    total_raw - total_silver AS diferenca
+FROM contagem;
+
+-- 22. VERIFICACAO DE VALORES NULOS - SILVER
+-- Objetivo: verificar se existem campos nulos
+-- nos registros de vendas apos a transformacao,
+-- incluindo a coluna calculada receita_linha.
+
+SELECT
+    COUNT(*) FILTER (
+        WHERE id_venda IS NULL
+    ) AS ids_nulos,
+
+    COUNT(*) FILTER (
+        WHERE data_venda IS NULL
+    ) AS datas_nulas,
+
+    COUNT(*) FILTER (
+        WHERE date_block_num IS NULL
+    ) AS blocos_nulos,
+
+    COUNT(*) FILTER (
+        WHERE shop_id IS NULL
+    ) AS lojas_nulas,
+
+    COUNT(*) FILTER (
+        WHERE item_id IS NULL
+    ) AS produtos_nulos,
+
+    COUNT(*) FILTER (
+        WHERE item_price IS NULL
+    ) AS precos_nulos,
+
+    COUNT(*) FILTER (
+        WHERE item_cnt_day IS NULL
+    ) AS quantidades_nulas,
+
+    COUNT(*) FILTER (
+        WHERE receita_linha IS NULL
+    ) AS receitas_nulas
+
+FROM silver_sales;
+
+-- 23. VERIFICACAO DA CHAVE COMPOSTA - SILVER
+-- Objetivo: verificar se os conflitos de unicidade
+-- foram tratados corretamente, garantindo apenas
+-- um registro por data, loja e produto.
+
+SELECT
+    COUNT(*) AS grupos_repetidos,
+    COALESCE(SUM(total - 1), 0) AS registros_excedentes
+FROM (
+    SELECT
+        data_venda,
+        shop_id,
+        item_id,
+        COUNT(*) AS total
+    FROM silver_sales
+    GROUP BY
+        data_venda,
+        shop_id,
+        item_id
+    HAVING COUNT(*) > 1
+) AS repeticoes;
+
+-- 24. VALIDACAO DA CORRECAO DO PRECO NEGATIVO
+-- Objetivo: verificar se o preco invalido foi
+-- corrigido conforme a regra de transformacao,
+-- preservando o registro original na camada Raw.
+
+SELECT
+    TO_DATE(r.date, 'DD.MM.YYYY') AS data_venda,
+    s.shop_id,
+    s.item_id,
+    r.item_price::NUMERIC AS preco_raw,
+    s.item_price AS preco_silver,
+    s.item_cnt_day AS quantidade,
+    s.receita_linha
+FROM raw_sales AS r
+INNER JOIN silver_sales AS s
+    ON TO_DATE(r.date, 'DD.MM.YYYY') = s.data_venda
+    AND r.shop_id::INTEGER = s.shop_id
+    AND r.item_id::INTEGER = s.item_id
+WHERE r.item_price::NUMERIC < 0;
+
+-- 25. VALIDACAO DOS PRECOS E QUANTIDADES - SILVER
+-- Objetivo: verificar a ausencia de precos negativos,
+-- a preservacao das quantidades negativas e a
+-- manutencao dos valores extremos.
+
+SELECT
+    COUNT(*) FILTER (
+        WHERE item_price < 0
+    ) AS precos_negativos,
+
+    COUNT(*) FILTER (
+        WHERE item_price = 0
+    ) AS precos_zerados,
+
+    COUNT(*) FILTER (
+        WHERE item_cnt_day < 0
+    ) AS quantidades_negativas,
+
+    COUNT(*) FILTER (
+        WHERE item_cnt_day = 0
+    ) AS quantidades_zeradas,
+
+    MAX(item_price) AS maior_preco,
+
+    MIN(item_cnt_day) AS menor_quantidade,
+
+    MAX(item_cnt_day) AS maior_quantidade
+
+FROM silver_sales;
+
+-- 26. VALIDACAO DO CALCULO DA RECEITA - SILVER
+-- Objetivo: verificar se a receita foi calculada
+-- corretamente e se as quantidades negativas
+-- resultaram em receitas negativas.
+
+SELECT
+    COUNT(*) FILTER (
+        WHERE receita_linha IS DISTINCT FROM
+            ROUND(item_price * item_cnt_day, 2)
+    ) AS receitas_incorretas,
+
+    COUNT(*) FILTER (
+        WHERE item_cnt_day < 0
+        AND receita_linha >= 0
+    ) AS devolucoes_com_receita_incorreta,
+
+    COUNT(*) FILTER (
+        WHERE receita_linha < 0
+    ) AS receitas_negativas
+
+FROM silver_sales;
+
+-- 27. INVESTIGACAO DAS DIVERGENCIAS NA RECEITA - SILVER
+-- Objetivo: identificar os registros que apresentam
+-- diferencas entre a receita armazenada e a receita
+-- calculada a partir do preco e da quantidade.
+
+SELECT
+    id_venda,
+    data_venda,
+    shop_id,
+    item_id,
+    item_price,
+    item_cnt_day,
+    receita_linha AS receita_armazenada,
+    ROUND(item_price * item_cnt_day, 2) AS receita_calculada,
+    receita_linha -
+        ROUND(item_price * item_cnt_day, 2) AS diferenca
+FROM silver_sales
+WHERE receita_linha IS DISTINCT FROM
+    ROUND(item_price * item_cnt_day, 2)
+ORDER BY ABS(
+    receita_linha - ROUND(item_price * item_cnt_day, 2)
+) DESC
+LIMIT 30;
+
+-- 28. DIMENSIONAMENTO DAS DIVERGENCIAS NA RECEITA
+-- Objetivo: identificar a magnitude das diferencas
+-- e avaliar o impacto financeiro das inconsistencias.
+
+WITH divergencias AS (
+    SELECT
+        receita_linha -
+            ROUND(item_price * item_cnt_day, 2) AS diferenca
+    FROM silver_sales
+    WHERE receita_linha IS DISTINCT FROM
+        ROUND(item_price * item_cnt_day, 2)
+)
+
+SELECT
+    COUNT(*) AS total_divergencias,
+    MIN(ABS(diferenca)) AS menor_diferenca,
+    MAX(ABS(diferenca)) AS maior_diferenca,
+    ROUND(AVG(ABS(diferenca)), 4) AS diferenca_media,
+    SUM(ABS(diferenca)) AS diferenca_total_absoluta,
+    SUM(diferenca) AS impacto_na_receita
+FROM divergencias;
+
+-- 29. INVESTIGACAO DA PRECISAO DOS PRECOS - RAW
+-- Objetivo: verificar se existem precos com
+-- precisao superior a duas casas decimais
+-- na base de origem.
+
+SELECT
+    COUNT(*) AS precos_com_maior_precisao
+FROM raw_sales
+WHERE item_price::NUMERIC <>
+    ROUND(item_price::NUMERIC, 2);
+
+-- 30. COMPARACAO DA PRECISAO DOS PRECOS - RAW E SILVER
+-- Objetivo: verificar se as divergencias na receita
+-- estao relacionadas ao arredondamento dos precos
+-- durante o carregamento da camada Silver.
+
+SELECT
+    s.id_venda,
+    s.data_venda,
+    s.shop_id,
+    s.item_id,
+    r.item_price::NUMERIC AS preco_raw,
+    s.item_price AS preco_silver,
+    s.item_cnt_day AS quantidade,
+    s.receita_linha AS receita_armazenada,
+
+    ROUND(
+        r.item_price::NUMERIC * r.item_cnt_day::NUMERIC,
+        2
+    ) AS receita_com_preco_raw,
+
+    ROUND(
+        s.item_price * s.item_cnt_day,
+        2
+    ) AS receita_com_preco_silver
+
+FROM silver_sales AS s
+
+INNER JOIN raw_sales AS r
+    ON s.data_venda = TO_DATE(r.date, 'DD.MM.YYYY')
+    AND s.shop_id = r.shop_id::INTEGER
+    AND s.item_id = r.item_id::INTEGER
+    AND s.item_price = ROUND(r.item_price::NUMERIC, 2)
+    AND s.item_cnt_day = ROUND(r.item_cnt_day::NUMERIC, 3)
+
+WHERE s.receita_linha IS DISTINCT FROM
+    ROUND(s.item_price * s.item_cnt_day, 2)
+
+ORDER BY ABS(
+    s.receita_linha -
+    ROUND(s.item_price * s.item_cnt_day, 2)
+) DESC
+
+LIMIT 20;
+
+-- 31. INVESTIGACAO DA PRECISAO DAS QUANTIDADES - RAW
+-- Objetivo: verificar se existem quantidades com
+-- precisao superior a tres casas decimais na
+-- base de origem.
+
+SELECT
+    COUNT(*) AS quantidades_com_maior_precisao
+FROM raw_sales
+WHERE item_cnt_day::NUMERIC <>
+    ROUND(item_cnt_day::NUMERIC, 3);
+
+-- 32. VALIDACAO DOS CRITERIOS DE DEDUPLICACAO
+-- Objetivo: verificar se os registros mantidos na Silver
+-- respeitam os criterios de prioridade definidos nas
+-- regras de transformacao.
+
+WITH chaves_repetidas AS (
+    SELECT
+        date,
+        shop_id,
+        item_id
+    FROM raw_sales
+    GROUP BY
+        date,
+        shop_id,
+        item_id
+    HAVING COUNT(*) > 1
+),
+
+registros_classificados AS (
+    SELECT
+        TO_DATE(r.date, 'DD.MM.YYYY') AS data_venda,
+        r.shop_id::INTEGER AS shop_id,
+        r.item_id::INTEGER AS item_id,
+        r.item_price::NUMERIC AS preco,
+        r.item_cnt_day::NUMERIC AS quantidade,
+
+        ROW_NUMBER() OVER (
+            PARTITION BY
+                r.date,
+                r.shop_id,
+                r.item_id
+            ORDER BY
+                (r.item_cnt_day::NUMERIC < 0) DESC,
+                ABS(r.item_cnt_day::NUMERIC) DESC,
+                r.item_price::NUMERIC DESC
+        ) AS prioridade
+
+    FROM raw_sales AS r
+
+    INNER JOIN chaves_repetidas AS c
+        ON r.date = c.date
+        AND r.shop_id = c.shop_id
+        AND r.item_id = c.item_id
+)
+
+SELECT
+    r.data_venda,
+    r.shop_id,
+    r.item_id,
+    ROUND(r.preco, 2) AS preco_esperado,
+    s.item_price AS preco_silver,
+    ROUND(r.quantidade, 3) AS quantidade_esperada,
+    s.item_cnt_day AS quantidade_silver,
+
+    CASE
+        WHEN ROUND(r.preco, 2) = s.item_price
+            AND ROUND(r.quantidade, 3) = s.item_cnt_day
+        THEN 'CORRETO'
+        ELSE 'DIVERGENTE'
+    END AS resultado
+
+FROM registros_classificados AS r
+
+LEFT JOIN silver_sales AS s
+    ON r.data_venda = s.data_venda
+    AND r.shop_id = s.shop_id
+    AND r.item_id = s.item_id
+
+WHERE r.prioridade = 1
+
+ORDER BY
+    r.data_venda,
+    r.shop_id,
+    r.item_id;
+
+-- 33. VALIDACAO DA INTEGRIDADE REFERENCIAL - SILVER
+-- Objetivo: verificar se os relacionamentos entre
+-- vendas, lojas, produtos e categorias foram
+-- preservados apos a transformacao.
+
+SELECT
+    'Vendas sem loja correspondente' AS verificacao,
+    COUNT(*) AS total_inconsistencias
+FROM silver_sales AS v
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM silver_shops AS l
+    WHERE l.shop_id = v.shop_id
+)
+
+UNION ALL
+
+SELECT
+    'Vendas sem produto correspondente',
+    COUNT(*)
+FROM silver_sales AS v
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM silver_items AS p
+    WHERE p.item_id = v.item_id
+)
+
+UNION ALL
+
+SELECT
+    'Produtos sem categoria correspondente',
+    COUNT(*)
+FROM silver_items AS p
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM silver_categories AS c
+    WHERE c.item_category_id = p.item_category_id
+);
+
+-- 34. VALIDACAO DO PERIODO ANALISADO - SILVER
+-- Objetivo: verificar se os registros pertencem
+-- ao ano de 2013 e se os blocos mensais
+-- correspondem corretamente as datas das vendas.
+
+SELECT
+    MIN(data_venda) AS primeira_data,
+    MAX(data_venda) AS ultima_data,
+    MIN(date_block_num) AS menor_bloco,
+    MAX(date_block_num) AS maior_bloco,
+    COUNT(DISTINCT date_block_num) AS total_meses,
+
+    COUNT(*) FILTER (
+        WHERE EXTRACT(YEAR FROM data_venda) <> 2013
+    ) AS registros_fora_do_ano,
+
+    COUNT(*) FILTER (
+        WHERE date_block_num NOT BETWEEN 0 AND 11
+    ) AS blocos_invalidos,
+
+    COUNT(*) FILTER (
+        WHERE date_block_num <>
+            EXTRACT(MONTH FROM data_venda) - 1
+    ) AS blocos_inconsistentes
+
+FROM silver_sales;
