@@ -834,3 +834,282 @@ SELECT
     ) AS blocos_inconsistentes
 
 FROM silver_sales;
+
+
+-- VALIDACOES DA CAMADA GOLD
+
+-- 35. QUANTIDADE DE REGISTROS - GOLD
+-- Objetivo: verificar a quantidade de registros
+-- gerados apos a agregacao por mes e loja.
+
+SELECT COUNT(*) AS total_registros
+FROM gold_sales_monthly_shop;
+
+
+-- 36. CONFERENCIA DOS REGISTROS - GOLD
+-- Objetivo: visualizar uma amostra dos registros
+-- e dos indicadores calculados na tabela Gold.
+
+SELECT *
+FROM gold_sales_monthly_shop
+ORDER BY
+    date_block_num,
+    shop_id
+LIMIT 20;
+
+
+-- 37. QUANTIDADE DE LOJAS POR MES - GOLD
+-- Objetivo: verificar a quantidade de lojas
+-- que apresentaram movimentacoes em cada mes
+-- do periodo analisado.
+
+SELECT
+    date_block_num,
+    COUNT(*) AS total_lojas
+FROM gold_sales_monthly_shop
+GROUP BY date_block_num
+ORDER BY date_block_num;
+
+
+-- 38. QUANTIDADE DE CATEGORIAS - VIEW GOLD
+-- Objetivo: verificar a quantidade de categorias
+-- com movimentacoes no periodo analisado.
+
+SELECT COUNT(*) AS total_categorias
+FROM vw_gold_category_performance;
+
+
+-- 39. CONFERENCIA DOS INDICADORES - VIEW GOLD
+-- Objetivo: visualizar os indicadores calculados
+-- e identificar as categorias com maior receita.
+
+SELECT *
+FROM vw_gold_category_performance
+ORDER BY
+    receita_liquida DESC,
+    item_category_id
+LIMIT 20;
+
+
+-- 40. CONFERENCIA DO VOLUME DE DEVOLUCOES
+-- Objetivo: visualizar as categorias que
+-- apresentaram maior volume de devolucoes.
+
+SELECT
+    item_category_id,
+    item_category_name,
+    volume_devolucoes
+FROM vw_gold_category_performance
+ORDER BY
+    volume_devolucoes DESC,
+    item_category_id
+LIMIT 10;
+
+
+-- 41. VALIDACAO DA QUANTIDADE DE REGISTROS - GOLD
+-- Objetivo: verificar se a quantidade de registros
+-- da tabela Gold corresponde as combinacoes
+-- distintas de mes e loja da camada Silver.
+
+WITH total_silver AS (
+    SELECT
+        COUNT(DISTINCT (date_block_num, shop_id))
+            AS registros_esperados
+    FROM silver_sales
+),
+
+total_gold AS (
+    SELECT
+        COUNT(*) AS registros_gold
+    FROM gold_sales_monthly_shop
+)
+
+SELECT
+    s.registros_esperados,
+    g.registros_gold,
+    s.registros_esperados - g.registros_gold AS diferenca,
+
+    CASE
+        WHEN s.registros_esperados = g.registros_gold
+            THEN 'CORRETO'
+        ELSE 'DIVERGENCIA'
+    END AS resultado
+
+FROM total_silver AS s
+CROSS JOIN total_gold AS g;
+
+
+-- 42. VALIDACAO DOS INDICADORES POR MES E LOJA
+-- Objetivo: verificar se as combinacoes de mes e loja
+-- e os indicadores armazenados na Gold correspondem
+-- aos valores calculados diretamente na camada Silver.
+
+WITH indicadores_silver AS (
+    SELECT
+        date_block_num,
+        shop_id,
+        SUM(receita_linha) AS receita_liquida,
+        SUM(item_cnt_day) AS quantidade_liquida,
+        COUNT(DISTINCT item_id) FILTER (
+            WHERE item_cnt_day > 0
+        ) AS diversidade_itens
+    FROM silver_sales
+    GROUP BY
+        date_block_num,
+        shop_id
+)
+
+SELECT
+    COUNT(*) FILTER (
+        WHERE g.shop_id IS NULL
+    ) AS combinacoes_ausentes_gold,
+
+    COUNT(*) FILTER (
+        WHERE s.shop_id IS NULL
+    ) AS combinacoes_excedentes_gold,
+
+    COUNT(*) FILTER (
+        WHERE s.receita_liquida
+            IS DISTINCT FROM g.receita_liquida
+    ) AS divergencias_receita,
+
+    COUNT(*) FILTER (
+        WHERE s.quantidade_liquida
+            IS DISTINCT FROM g.quantidade_liquida
+    ) AS divergencias_quantidade,
+
+    COUNT(*) FILTER (
+        WHERE s.diversidade_itens
+            IS DISTINCT FROM g.diversidade_itens
+    ) AS divergencias_diversidade
+
+FROM indicadores_silver AS s
+FULL OUTER JOIN gold_sales_monthly_shop AS g
+    ON s.date_block_num = g.date_block_num
+    AND s.shop_id = g.shop_id;
+
+
+-- 43. VALIDACAO DOS INDICADORES POR CATEGORIA
+-- Objetivo: verificar se as categorias e os indicadores
+-- disponibilizados na VIEW Gold correspondem aos
+-- valores calculados diretamente na camada Silver.
+
+WITH indicadores_silver AS (
+    SELECT
+        c.item_category_id,
+        SUM(v.receita_linha) AS receita_liquida,
+        SUM(v.item_cnt_day) AS quantidade_liquida,
+
+        COALESCE(
+            SUM(ABS(v.item_cnt_day)) FILTER (
+                WHERE v.item_cnt_day < 0
+            ),
+            0
+        ) AS volume_devolucoes,
+
+        ROUND(AVG(v.item_price), 2) AS preco_medio
+
+    FROM silver_sales AS v
+
+    INNER JOIN silver_items AS p
+        ON v.item_id = p.item_id
+
+    INNER JOIN silver_categories AS c
+        ON p.item_category_id = c.item_category_id
+
+    GROUP BY
+        c.item_category_id
+)
+
+SELECT
+    COUNT(*) FILTER (
+        WHERE g.item_category_id IS NULL
+    ) AS categorias_ausentes_gold,
+
+    COUNT(*) FILTER (
+        WHERE s.item_category_id IS NULL
+    ) AS categorias_excedentes_gold,
+
+    COUNT(*) FILTER (
+        WHERE s.receita_liquida
+            IS DISTINCT FROM g.receita_liquida
+    ) AS divergencias_receita,
+
+    COUNT(*) FILTER (
+        WHERE s.quantidade_liquida
+            IS DISTINCT FROM g.quantidade_liquida
+    ) AS divergencias_quantidade,
+
+    COUNT(*) FILTER (
+        WHERE s.volume_devolucoes
+            IS DISTINCT FROM g.volume_devolucoes
+    ) AS divergencias_devolucoes,
+
+    COUNT(*) FILTER (
+        WHERE s.preco_medio
+            IS DISTINCT FROM g.preco_medio
+    ) AS divergencias_preco_medio
+
+FROM indicadores_silver AS s
+
+FULL OUTER JOIN vw_gold_category_performance AS g
+    ON s.item_category_id = g.item_category_id;
+
+
+-- 44. CONCILIACAO DOS TOTAIS ENTRE SILVER E GOLD
+-- Objetivo: verificar se os totais de receita
+-- liquida e quantidade liquida foram preservados
+-- nos dois objetos da camada Gold.
+
+WITH totais AS (
+    SELECT
+        'Silver - Vendas' AS origem,
+        SUM(receita_linha) AS receita_liquida,
+        SUM(item_cnt_day) AS quantidade_liquida
+    FROM silver_sales
+
+    UNION ALL
+
+    SELECT
+        'Gold - Tabela mensal por loja',
+        SUM(receita_liquida),
+        SUM(quantidade_liquida)
+    FROM gold_sales_monthly_shop
+
+    UNION ALL
+
+    SELECT
+        'Gold - View por categoria',
+        SUM(receita_liquida),
+        SUM(quantidade_liquida)
+    FROM vw_gold_category_performance
+),
+
+referencia AS (
+    SELECT
+        receita_liquida,
+        quantidade_liquida
+    FROM totais
+    WHERE origem = 'Silver - Vendas'
+)
+
+SELECT
+    t.origem,
+    t.receita_liquida,
+    t.quantidade_liquida,
+
+    t.receita_liquida - r.receita_liquida
+        AS diferenca_receita,
+
+    t.quantidade_liquida - r.quantidade_liquida
+        AS diferenca_quantidade,
+
+    CASE
+        WHEN t.receita_liquida = r.receita_liquida
+            AND t.quantidade_liquida = r.quantidade_liquida
+            THEN 'CORRETO'
+        ELSE 'DIVERGENCIA'
+    END AS resultado
+
+FROM totais AS t
+CROSS JOIN referencia AS r;
