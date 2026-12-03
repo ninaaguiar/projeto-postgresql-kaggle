@@ -67,6 +67,17 @@ Foram criados dois objetos analíticos:
 - `gold_sales_monthly_shop`: tabela com indicadores mensais por loja.
 - `vw_gold_category_performance`: view com indicadores por categoria de produto.
 
+### Relacionamento entre as tabelas Silver
+
+```mermaid
+erDiagram
+    silver_categories ||--o{ silver_items : possui
+    silver_items ||--o{ silver_sales : relaciona
+    silver_shops ||--o{ silver_sales : registra
+```
+
+As tabelas da camada Silver são relacionadas por chaves primárias e estrangeiras, garantindo a integridade referencial entre categorias, produtos, lojas e vendas.
+
 ## 6. Estrutura do projeto
 
 ```text
@@ -181,7 +192,7 @@ O notebook foi desenvolvido para responder às seguintes perguntas:
 
 1. Quais são as cinco lojas com maior receita líquida em 2013?
 2. Quais são os dez itens com maior quantidade líquida vendida?
-3. Como ocorreu a evolução mensal da receita líquida?
+3. Qual mês apresentou a maior receita líquida em 2013?
 4. Quais são as cinco categorias com maior receita líquida?
 5. Qual loja apresentou a maior diversidade de produtos comercializados?
 6. Quais categorias apresentaram o maior volume de devoluções?
@@ -230,7 +241,19 @@ O desenvolvimento foi organizado em branches específicas para cada etapa:
 
 As etapas foram integradas à branch principal após suas respectivas verificações.
 
-## 12. Conclusão
+## 12. Limitações e melhorias futuras
+
+A análise está limitada aos dados de vendas de 2013, não permitindo comparações entre diferentes anos.
+
+A base de dados não apresenta informações sobre os custos dos produtos, o que impossibilita a análise de lucro e margem de rentabilidade.
+
+Como melhorias futuras, seria possível:
+
+- Ampliar a análise para os demais períodos disponíveis na base.
+- Automatizar a execução das etapas do pipeline.
+- Desenvolver um dashboard interativo para acompanhamento dos indicadores.
+
+## 13. Conclusão
 
 O desenvolvimento deste projeto permitiu aplicar conhecimentos relacionados à extração, transformação, armazenamento e análise de dados.
 
