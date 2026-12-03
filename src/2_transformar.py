@@ -254,22 +254,56 @@ def transformar_vendas(df):
 # 6. PREPARACAO DAS TABELAS SILVER
 # ==================================================
 
+
 def preparar_tabelas(cursor):
-    """Prepara as tabelas Silver para uma nova carga."""
+    """Prepara as tabelas Silver e suas dependencias para uma nova carga."""
+
+    # Verificacao da existencia da tabela Gold
 
     cursor.execute(
         """
-        TRUNCATE TABLE
-            silver_sales,
-            silver_items,
-            silver_shops,
-            silver_categories
-        RESTART IDENTITY;
+        SELECT to_regclass(
+            'public.gold_sales_monthly_shop'
+        );
         """
     )
 
-    print("Tabelas Silver preparadas para nova carga.")
+    gold_existe = cursor.fetchone()[0] is not None
 
+    # Limpeza das tabelas respeitando as dependencias
+
+    if gold_existe:
+
+        cursor.execute(
+            """
+            TRUNCATE TABLE
+                gold_sales_monthly_shop,
+                silver_sales,
+                silver_items,
+                silver_shops,
+                silver_categories
+            RESTART IDENTITY;
+            """
+        )
+
+        print(
+            "Tabela Gold limpa para posterior recarga."
+        )
+
+    else:
+
+        cursor.execute(
+            """
+            TRUNCATE TABLE
+                silver_sales,
+                silver_items,
+                silver_shops,
+                silver_categories
+            RESTART IDENTITY;
+            """
+        )
+
+    print("Tabelas Silver preparadas para nova carga.")
 
 # ==================================================
 # 7. CARREGAMENTO DOS DADOS
